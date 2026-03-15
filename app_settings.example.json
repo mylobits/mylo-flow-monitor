@@ -1,0 +1,38 @@
+{
+  "local_cidrs": [
+    "10.0.0.0/8",
+    "172.16.0.0/12",
+    "192.168.0.0/16",
+    "127.0.0.1/32"
+  ],
+  "gateway_hints": [],
+  "host_profiler": {
+    "enabled": false,
+    "allow_local": true,
+    "allow_external": false,
+    "connect_timeout_ms": 120,
+    "cache_ttl_sec": 1800,
+    "ports": [
+      22,
+      53,
+      80,
+      123,
+      161,
+      443,
+      445,
+      3389,
+      8080
+    ]
+  },
+  "wan_path": {
+    "enabled": true,
+    "wan_ip": "",
+    "wan_gateway_ip": "",
+    "wan_label": "WAN",
+    "wan_gateway_label": "WAN Gateway",
+    "trace_enabled": false,
+    "trace_cache_ttl_sec": 1800,
+    "trace_max_hops": 6,
+    "trace_timeout_sec": 1
+  }
+}

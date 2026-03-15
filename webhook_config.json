@@ -1,0 +1,7 @@
+{
+  "enabled": false,
+  "url": "",
+  "auth_header": "X-Webhook-Token",
+  "auth_token": "",
+  "timeout_sec": 3
+}

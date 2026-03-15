@@ -1,0 +1,60 @@
+.venv/
+venv/
+env/
+.env
+.env.*
+!.env.example
+
+__pycache__/
+**/__pycache__/
+*.pyc
+*.pyo
+*.pyd
+*.tmp
+*.temp
+*.bak
+
+# Local databases/state
+network_logs.db
+*.db
+*.sqlite
+*.sqlite3
+*.db-shm
+*.db-wal
+agent_state.json
+
+# Local/editor
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# Logs/artifacts
+*.log
+logs/
+tmp/
+temp/
+dist/
+build/
+coverage/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Frontend/Node (if used by contributors)
+node_modules/
+
+# Data/licensed artifacts (local only)
+geoip/*.mmdb
+geoip/*.mmdb.gz
+
+# Screenshots/debug outputs
+tmp_screenshots/
+
+# Local runtime config overrides (use *.example instead)
+app_settings.local.json
+alert_setup.local.json
+alerts_rules.local.json
+threat_intel_config.local.json
+webhook_config.local.json
+mcp_config.local.json

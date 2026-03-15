@@ -1,0 +1,44 @@
+{
+  "quick": {
+    "scan": {
+      "enabled": true,
+      "window_sec": 60,
+      "min_unique_ports": 20,
+      "min_unique_dsts": 15,
+      "cooldown_sec": 120,
+      "severity": "medium"
+    },
+    "exfil": {
+      "enabled": true,
+      "window_sec": 60,
+      "min_bytes": 50000000,
+      "cooldown_sec": 120,
+      "severity": "high"
+    },
+    "cyber_threat": {
+      "enabled": true,
+      "window_sec": 60,
+      "min_unique_dsts": 15,
+      "min_bytes": 10000000,
+      "require_scan_and_exfil": true,
+      "cooldown_sec": 180,
+      "severity": "high"
+    }
+  },
+  "advanced_rules": [
+    {
+      "id": "tcp_scan_burst",
+      "name": "TCP Scan Burst",
+      "enabled": false,
+      "severity": "medium",
+      "window_sec": 60,
+      "cooldown_sec": 180,
+      "logic": "and",
+      "conditions": [
+        {"metric": "syn_count", "op": ">=", "value": 30},
+        {"metric": "unique_dsts", "op": ">=", "value": 20}
+      ],
+      "tags": ["scan", "tcp"]
+    }
+  ]
+}

@@ -1,0 +1,17 @@
+[Unit]
+Description=Mylo Flow Monitor
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=mylo
+Group=mylo
+WorkingDirectory=/opt/mylo-flow-monitor
+EnvironmentFile=-/opt/mylo-flow-monitor/.env
+ExecStart=/opt/mylo-flow-monitor/.venv/bin/python app.py
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target

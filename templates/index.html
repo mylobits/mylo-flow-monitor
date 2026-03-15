@@ -1,0 +1,585 @@
+﻿<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1.0,maximum-scale=1.0,user-scalable=no" />
+  <title>Mylo Network Threat Map - NetFlow v9</title>
+
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/d3/3.5.17/d3.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/topojson/1.6.9/topojson.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/datamaps/0.5.9/datamaps.world.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/gsap/3.12.5/gsap.min.js"></script>
+  <script src="https://cdn.socket.io/4.7.2/socket.io.min.js"></script>
+
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/dashboard.css') }}" />
+</head>
+
+<body>
+<div class="dashboard">
+  <div id="map-wrapper">
+    <div id="ui-header">
+      <div style="letter-spacing:2px; font-weight:bold;">MYLO FLOW MONITOR</div>
+      <div id="status" class="small muted" style="margin-top:4px;">SYSTEM READY</div>
+      <div class="spacer"></div>
+      <div class="small">
+        <span class="pill">NetFlow v9</span>
+        <span class="pill">DB Replay</span>
+        <span class="pill">Live + Playback</span>
+      </div>
+
+      <div id="timeline-wrap" class="small">
+        <div class="kpi">
+          <span>MODE:</span> <b id="mode-label">LIVE</b>
+          <span>PLAYHEAD:</span> <b id="playhead-label">-</b>
+          <span>SPEED:</span> <b id="speed-label">1x</b>
+          <span>TIMING:</span> <b id="timing-label">Compressed</b>
+        </div>
+
+        <div class="spacer"></div>
+
+        <div class="row">
+          <div class="mode-switch" role="group" aria-label="Mode selector">
+            <button id="mode-live-btn" type="button" class="active" onclick="setMode('LIVE')">LIVE</button>
+            <button id="mode-replay-btn" type="button" onclick="setMode('REPLAY')">REPLAY</button>
+          </div>
+
+          <button id="btn-play" class="btn-control replay-control" style="padding:6px 10px;" onclick="toggleReplayPlay()">PLAY</button>
+
+          <button id="btn-seek-back" class="btn-control replay-control" style="padding:6px 10px;" onclick="seekSeconds(-30)">-30s</button>
+          <button id="btn-seek-forward" class="btn-control replay-control" style="padding:6px 10px;" onclick="seekSeconds(30)">+30s</button>
+
+          <select id="speed" class="replay-control" onchange="setSpeedFromUI()" title="Replay speed">
+            <option value="0.5">0.5x</option>
+            <option value="1" selected>1x</option>
+            <option value="2">2x</option>
+            <option value="4">4x</option>
+            <option value="8">8x</option>
+          </select>
+
+          <select id="timing-mode" class="replay-control" onchange="setReplayTimingFromUI()" title="Replay timing mode">
+            <option value="compressed" selected>Compressed</option>
+            <option value="realtime">Real-time gaps</option>
+          </select>
+        </div>
+
+        <div class="spacer"></div>
+
+        <input id="timeline" class="replay-control" type="range" min="0" max="0" value="0" step="1" oninput="onTimelineScrub()" />
+        <div class="row">
+          <span class="muted">min</span><span id="t-min" class="muted">-</span>
+          <span class="muted">max</span><span id="t-max" class="muted">-</span>
+          <span class="muted">now</span><span id="t-now" class="muted">-</span>
+        </div>
+      </div>
+    </div>
+
+    <div id="filter-bar">
+      <button class="filter-btn active" onclick="setFilter('ALL')">ALL</button>
+      <button class="filter-btn" onclick="setFilter('TCP')">TCP</button>
+      <button class="filter-btn" onclick="setFilter('UDP')">UDP</button>
+      <button class="filter-btn" onclick="setFilter('ICMP')">ICMP</button>
+      <button id="focus-mode-btn" class="filter-btn" onclick="toggleFocusMode()">FOCUS: OFF</button>
+
+      <span class="small muted">PPS:</span>
+      <div id="pps-counter">0</div>
+
+      <select id="arc-timeout" title="Persistencia de Arcos">
+        <option value="250">250ms</option>
+        <option value="500" selected>500ms</option>
+        <option value="1000">1s</option>
+        <option value="3000">3s</option>
+        <option value="5000">5s</option>
+      </select>
+
+      <input id="ip-filter" type="text" placeholder="filter ip (contains)" title="Filtro simple por IP" />
+      <select id="view-mode" title="View mode" onchange="setViewModeFromUI()">
+        <option value="MAP" selected>Map View</option>
+        <option value="DIAGRAM">Flow Diagram</option>
+      </select>
+    </div>
+
+    <div id="container"></div>
+    <div id="diagram-container">
+      <svg id="diagram-svg"></svg>
+      <div id="diagram-hud">
+        <div id="diagram-lane-hint"><b>SOC Diagram</b> lanes: SOURCE -> INGRESS IF -> EGRESS IF -> DESTINATION</div>
+        <div class="row" style="margin-top:4px;gap:8px;align-items:center;">
+          <span class="muted">Topology</span>
+          <select id="diagram-topology-mode" title="Topology mode" onchange="setTopologyModeFromUI()" style="padding:2px 6px;">
+            <option value="INTERFACE" selected>Interface-based topology</option>
+            <option value="IP">IP-based topology</option>
+          </select>
+          <span class="muted">Subview</span>
+          <select id="diagram-subview" title="Diagram subview" onchange="setDiagramSubviewFromUI()" style="padding:2px 6px;">
+            <option value="ALL" selected>ALL</option>
+            <option value="WAN">WAN TRAFFIC</option>
+            <option value="LAN">LAN TRAFFIC</option>
+          </select>
+          <span id="diagram-subview-stats" class="muted">shown=0 total=0</span>
+        </div>
+        <div id="diagram-ifstats" class="muted" style="margin-top:6px;max-height:88px;overflow:auto;border-top:1px dashed rgba(0,255,65,.25);padding-top:5px;">
+          subnet -> ifIn/ifOut: waiting...
+        </div>
+        <div class="muted">Zoom: mouse wheel | Pan: drag | Shortcut: <b>V</b> switch view</div>
+      </div>
+      <div id="diagram-tooltip"></div>
+    </div>
+
+    <div id="panel-toggles">
+      <button class="panel-toggle-btn" title="App settings" onclick="openSettingsModal()">⚙ APP</button>
+      <button class="panel-toggle-btn" title="Node corrections manager" onclick="openCorrectionsManager()">Corrections</button>
+      <button class="panel-toggle-btn" data-target="ui-header" onclick="togglePanel('ui-header')">Header</button>
+      <button class="panel-toggle-btn" data-target="filter-bar" onclick="togglePanel('filter-bar')">Filters</button>
+      <button class="panel-toggle-btn" data-target="controls" onclick="togglePanel('controls')">Controls</button>
+      <button class="panel-toggle-btn" data-target="log-drawer" onclick="togglePanel('log-drawer')">Flows</button>
+      <button class="panel-toggle-btn" data-target="insights-panel" onclick="togglePanel('insights-panel')">Insights</button>
+      <button class="panel-toggle-btn" data-target="alerts-panel" onclick="togglePanel('alerts-panel')">Alerts</button>
+      <button class="panel-toggle-btn" data-target="agent-findings-panel" onclick="togglePanel('agent-findings-panel')">Agent</button>
+    </div>
+
+    <div id="controls">
+      <button id="pauseBtn" class="btn-control" onclick="togglePause()">PAUSE LIVE</button>
+      <button class="btn-control" onclick="clearLog()">CLEAR</button>
+      <button class="btn-control" onclick="toggleAutoPrune()">AUTO PRUNE: ON</button>
+    </div>
+    <div id="agent-footer">Smart Agent: disconnected</div>
+  </div>
+
+  <div id="log-panel">
+    <h3>
+      FLOWS
+      <span class="right small muted" id="flow-count">0</span>
+    </h3>
+    <div class="small muted" style="margin-bottom:8px;">
+      LIVE: SocketIO. REPLAY: HTTP desde SQLite.
+    </div>
+    <div id="log-tabs">
+      <button class="log-tab-btn active" data-tab="ALL" onclick="setLogTab('ALL')">All</button>
+      <button class="log-tab-btn" data-tab="FLOWS" onclick="setLogTab('FLOWS')">Flows</button>
+      <button class="log-tab-btn" data-tab="ALERTS" onclick="setLogTab('ALERTS')">Alerts</button>
+      <button class="log-tab-btn" data-tab="INSIGHTS" onclick="setLogTab('INSIGHTS')">Insights</button>
+    </div>
+    <div id="insights-panel">
+      <div class="small muted" style="margin-bottom:4px;">INSIGHTS (last 5m)</div>
+      <div class="insight-row"><span>Top Source</span><span id="ins-top-src">-</span></div>
+      <div class="insight-row"><span>Top Port</span><span id="ins-top-port">-</span></div>
+      <div class="insight-row"><span>Top Country</span><span id="ins-top-country">-</span></div>
+      <div class="row" style="margin-top:4px;">
+        <span class="muted">Conv Proto</span>
+        <select id="conv-proto" onchange="refreshInsights()" style="padding:2px 6px;">
+          <option value="">ALL</option>
+          <option value="TCP">TCP</option>
+          <option value="UDP">UDP</option>
+          <option value="ICMP">ICMP</option>
+        </select>
+      </div>
+      <div class="insight-row"><span>Top Conversation</span><span id="ins-top-conv">-</span></div>
+      <div class="insight-row"><span>Top Anomaly</span><span id="ins-top-anomaly">-</span></div>
+      <div class="insight-row"><span>TCP SYN/ACK/RST</span><span id="ins-flags">-</span></div>
+      <div class="insight-row"><span>Scan Candidates</span><span id="ins-scans">0</span></div>
+      <div class="row" style="margin-top:6px;">
+        <button class="btn-control" style="padding:4px 8px;" onclick="exportAnalytics('json')">Export JSON</button>
+        <button class="btn-control" style="padding:4px 8px;" onclick="exportAnalytics('csv')">Export CSV</button>
+      </div>
+    </div>
+    <div id="alerts-panel">
+      <div class="small muted" style="margin-bottom:4px;">ALERTS</div>
+      <div class="row small muted" style="margin-bottom:4px;gap:12px;">
+        <span title="Ventana de tiempo (en segundos) usada para evaluar cada fuente.">Window(s)<span class="field-help" aria-hidden="true">?</span></span>
+        <span title="Mínimo de puertos destino distintos para disparar alerta de scan.">Min Ports<span class="field-help" aria-hidden="true">?</span></span>
+        <span title="Mínimo de IPs destino distintas para disparar alerta de scan.">Min Dsts<span class="field-help" aria-hidden="true">?</span></span>
+        <span title="Umbral de bytes enviados por una fuente en la ventana para alerta de exfiltración.">Exfil Bytes<span class="field-help" aria-hidden="true">?</span></span>
+        <span title="Tiempo mínimo (en segundos) entre alertas repetidas del mismo tipo para la misma IP origen.">Cooldown(s)<span class="field-help" aria-hidden="true">?</span></span>
+      </div>
+      <div class="row" style="margin-bottom:6px;">
+        <input id="rule-window" type="number" min="1" style="width:84px;padding:2px 6px;" placeholder="window (s)" aria-label="Alert window seconds" title="Ventana de evaluación en segundos." />
+        <input id="rule-ports" type="number" min="1" style="width:84px;padding:2px 6px;" placeholder="min ports" aria-label="Scan minimum unique ports" title="Cantidad mínima de puertos únicos para scan_suspected." />
+        <input id="rule-dsts" type="number" min="1" style="width:84px;padding:2px 6px;" placeholder="min dsts" aria-label="Scan minimum unique destinations" title="Cantidad mínima de destinos únicos para scan_suspected." />
+        <input id="rule-exfil" type="number" min="1" style="width:108px;padding:2px 6px;" placeholder="exfil bytes" aria-label="Exfiltration byte threshold" title="Umbral de bytes para exfil_suspected dentro de la ventana." />
+        <input id="rule-cooldown" type="number" min="1" style="width:96px;padding:2px 6px;" placeholder="cooldown (s)" aria-label="Alert cooldown seconds" title="Segundos mínimos entre alertas repetidas por misma IP/tipo." />
+        <button class="btn-control" style="padding:4px 8px;" onclick="saveAlertRules()">Save Rules</button>
+        <button class="btn-control" style="padding:4px 8px;" onclick="openAlertSetupModal()">Alert Setup</button>
+      </div>
+      <div id="alerts-container" class="small muted">No alerts yet</div>
+    </div>
+    <div id="agent-findings-panel">
+      <div class="small muted" style="margin-bottom:4px;">AGENT FINDINGS</div>
+      <div id="agent-findings-container" class="small muted">No agent findings</div>
+    </div>
+  </div>
+  <div id="log-drawer">
+    <div id="log-drawer-header">
+      <span>FLOW LOGCAT <span class="muted" id="flow-count-drawer">0</span></span>
+      <button id="log-drawer-toggle" type="button" onclick="toggleLogDrawerCollapsed()">Hide</button>
+    </div>
+    <div id="log-container"></div>
+  </div>
+</div>
+
+<div id="settings-modal" class="panel-hidden" onclick="onSettingsBackdrop(event)">
+  <div class="settings-card">
+    <div class="settings-title">
+      <span>APP SETTINGS</span>
+      <button class="btn-control" style="padding:4px 8px;" onclick="closeSettingsModal()">Close</button>
+    </div>
+    <div class="settings-grid">
+
+    <div class="settings-row">
+      <label for="ui-font-size">Text size</label>
+      <input id="ui-font-size" type="range" min="85" max="130" step="1" />
+      <span id="ui-font-size-label" class="small muted">100%</span>
+    </div>
+
+    <div class="settings-row">
+      <label for="ui-panel-opacity">Panel opacity</label>
+      <input id="ui-panel-opacity" type="range" min="55" max="100" step="1" />
+      <span id="ui-panel-opacity-label" class="small muted">95%</span>
+    </div>
+
+    <div class="settings-row">
+      <label for="ui-compact-toggle">Compact layout</label>
+      <input id="ui-compact-toggle" type="checkbox" />
+      <span class="small muted">Reduce spacing in logs/panels</span>
+    </div>
+
+    <div id="ti-section-anchor" class="settings-row full-width" style="margin-top:12px;border-top:1px dashed rgba(0,255,65,.2);padding-top:10px;">
+      <label for="ti-enabled">Threat Intel</label>
+      <input id="ti-enabled" type="checkbox" />
+      <span class="small muted">Enable external enrichment for IP risk</span>
+    </div>
+
+    <div class="settings-row">
+      <label for="ti-provider-shodan">Provider: Shodan</label>
+      <input id="ti-provider-shodan" type="checkbox" />
+      <span class="small muted">InternetDB (free, no key)</span>
+    </div>
+
+    <div class="settings-row">
+      <label for="ti-provider-abuseipdb">Provider: AbuseIPDB</label>
+      <input id="ti-provider-abuseipdb" type="checkbox" />
+      <input id="ti-abuse-key" type="password" placeholder="API Key" style="width:200px;" />
+      <span id="ti-abuse-key-status" class="small muted">key: not set</span>
+    </div>
+
+    <div class="settings-row">
+      <label for="ti-provider-otx">Provider: OTX</label>
+      <input id="ti-provider-otx" type="checkbox" />
+      <input id="ti-otx-key" type="password" placeholder="API Key" style="width:200px;" />
+      <span id="ti-otx-key-status" class="small muted">key: not set</span>
+    </div>
+
+    <div class="settings-row">
+      <label for="ti-cache-ttl">Intel cache TTL (s)</label>
+      <input id="ti-cache-ttl" type="number" min="30" max="86400" style="width:120px;" />
+      <span class="small muted">Avoid hitting rate limits</span>
+    </div>
+
+    <div class="settings-row">
+      <label for="ti-timeout">HTTP timeout (s)</label>
+      <input id="ti-timeout" type="number" min="1" max="15" style="width:120px;" />
+      <span class="small muted">External API timeout</span>
+    </div>
+
+    <div class="settings-row full-width" style="align-items:flex-start;">
+      <label for="app-local-cidrs">Local CIDRs</label>
+      <textarea id="app-local-cidrs" rows="5" style="flex:1;min-width:240px;background:rgba(0,0,0,.25);color:var(--neon);border:1px solid #004400;padding:6px;font-family:inherit;" placeholder="10.0.0.0/8,172.16.0.0/12,192.168.0.0/16"></textarea>
+    </div>
+    <div class="settings-row full-width" style="align-items:flex-start;">
+      <label for="app-gateway-hints">Gateway hints</label>
+      <textarea id="app-gateway-hints" rows="4" style="flex:1;min-width:240px;background:rgba(0,0,0,.25);color:var(--neon);border:1px solid #004400;padding:6px;font-family:inherit;" placeholder="192.168.10.0/24=192.168.10.1"></textarea>
+    </div>
+    <div class="settings-row">
+      <label for="hp-enabled">Host profiler</label>
+      <input id="hp-enabled" type="checkbox" />
+      <span class="small muted">Quick TCP probe for node type</span>
+    </div>
+    <div class="settings-row">
+      <label for="hp-allow-local">Scan local IPs</label>
+      <input id="hp-allow-local" type="checkbox" />
+      <label for="hp-allow-external" style="min-width:auto;">Scan external IPs</label>
+      <input id="hp-allow-external" type="checkbox" />
+    </div>
+    <div class="settings-row">
+      <label for="hp-ports">Profiler ports</label>
+      <input id="hp-ports" type="text" style="min-width:280px;" placeholder="22,53,80,443,445,3389,8080" />
+      <span class="small muted">comma-separated</span>
+    </div>
+    <div class="settings-row">
+      <label for="hp-timeout">Probe timeout (ms)</label>
+      <input id="hp-timeout" type="number" min="40" max="2000" style="width:120px;" />
+      <label for="hp-ttl" style="min-width:auto;">Cache TTL (s)</label>
+      <input id="hp-ttl" type="number" min="30" max="86400" style="width:120px;" />
+    </div>
+    <div id="wan-section-anchor" class="settings-row full-width" style="margin-top:12px;border-top:1px dashed rgba(0,255,65,.2);padding-top:10px;">
+      <label for="wan-enabled">WAN path</label>
+      <input id="wan-enabled" type="checkbox" />
+      <span class="small muted">Show WAN chain in Flow Diagram</span>
+    </div>
+    <div class="settings-row">
+      <label for="wan-ip">WAN IP</label>
+      <input id="wan-ip" type="text" placeholder="198.51.100.10" style="width:180px;" />
+      <label for="wan-gw-ip" style="min-width:auto;">WAN Gateway IP</label>
+      <input id="wan-gw-ip" type="text" placeholder="198.51.100.1" style="width:180px;" />
+    </div>
+    <div class="settings-row">
+      <label for="wan-label">WAN Label</label>
+      <input id="wan-label" type="text" placeholder="WAN" style="width:160px;" />
+      <label for="wan-gw-label" style="min-width:auto;">WAN GW Label</label>
+      <input id="wan-gw-label" type="text" placeholder="WAN Gateway" style="width:200px;" />
+    </div>
+    <div class="settings-row">
+      <label for="wan-trace-enabled">Trace cache</label>
+      <input id="wan-trace-enabled" type="checkbox" />
+      <span class="small muted">Periodic traceroute cache (not per-flow)</span>
+    </div>
+    <div class="settings-row">
+      <label for="wan-trace-ttl">Trace TTL (s)</label>
+      <input id="wan-trace-ttl" type="number" min="60" max="86400" style="width:120px;" />
+      <label for="wan-trace-hops" style="min-width:auto;">Max hops</label>
+      <input id="wan-trace-hops" type="number" min="2" max="16" style="width:90px;" />
+      <label for="wan-trace-timeout" style="min-width:auto;">Hop timeout (s)</label>
+      <input id="wan-trace-timeout" type="number" min="1" max="4" style="width:90px;" />
+    </div>
+
+    <div class="settings-row full-width">
+      <label>Intel Viewer</label>
+      <button class="btn-control" style="padding:4px 8px;" onclick="openIntelModal()">Open Intel Window</button>
+      <span class="small muted">Usa esta ventana para consultar detalle de IP.</span>
+    </div>
+    </div>
+
+    <div class="settings-row full-width" style="justify-content:flex-end; margin-top:10px;">
+      <button class="btn-control" style="padding:4px 8px;" onclick="resetUISettings()">Reset</button>
+      <button class="btn-control" style="padding:4px 8px;" onclick="saveUISettingsFromModal()">Save</button>
+    </div>
+  </div>
+</div>
+
+<div id="intel-modal" class="panel-hidden" onclick="onIntelBackdrop(event)">
+  <div class="settings-card">
+    <div class="settings-title">
+      <span>INTEL VIEWER</span>
+      <button class="btn-control" style="padding:4px 8px;" onclick="closeIntelModal()">Close</button>
+    </div>
+    <div class="settings-row">
+      <label for="intel-ip-input">IP lookup</label>
+      <input id="intel-ip-input" type="text" placeholder="8.8.8.8" style="width:180px;" />
+      <button class="btn-control" style="padding:4px 8px;" onclick="lookupThreatIntelFromModal(false)">Lookup</button>
+      <button class="btn-control" style="padding:4px 8px;" onclick="lookupThreatIntelFromModal(true)">Refresh</button>
+      <button class="btn-control" style="padding:4px 8px;" onclick="lookupHostProfileFromModal(false)">Profile</button>
+      <button class="btn-control" style="padding:4px 8px;" onclick="lookupHostProfileFromModal(true)">Re-Profile</button>
+    </div>
+    <div class="settings-row" style="align-items:flex-start;">
+      <label>IP result</label>
+      <div style="flex:1;min-width:240px;">
+        <div id="intel-risk-summary-modal" class="small muted" style="margin-bottom:6px;">No lookup yet</div>
+        <div id="host-profile-summary-modal" class="small muted" style="margin-bottom:6px;">No profile yet</div>
+        <div id="intel-detail-modal">-</div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div id="node-override-modal" class="panel-hidden" onclick="onNodeOverrideBackdrop(event)" style="position:fixed;inset:0;z-index:123;background:rgba(0,0,0,.65);display:flex;align-items:center;justify-content:center;padding:12px;">
+  <div class="settings-card" style="width:min(520px, 96vw);max-height:90vh;overflow:auto;">
+    <div class="settings-title">
+      <span>NODE CORRECTION</span>
+      <button class="btn-control" style="padding:4px 8px;" onclick="closeNodeOverrideModal()">Close</button>
+    </div>
+    <div class="settings-row">
+      <label>Node</label>
+      <div id="node-ovr-node" class="small muted">-</div>
+    </div>
+    <div class="settings-row">
+      <label>IP</label>
+      <div id="node-ovr-ip" class="small muted">-</div>
+    </div>
+    <div class="settings-row">
+      <label>Identity</label>
+      <div id="node-ovr-identity" class="small muted">-</div>
+    </div>
+    <div class="settings-row">
+      <label for="node-ovr-scope">Correction scope</label>
+      <select id="node-ovr-scope" style="min-width:220px;">
+        <option value="node">NODE (exact)</option>
+        <option value="interface">INTERFACE</option>
+        <option value="ip">IP (all views)</option>
+        <option value="subnet">SUBNET /24</option>
+        <option value="destination">DESTINATION</option>
+      </select>
+    </div>
+    <div class="settings-row">
+      <label for="node-ovr-label">Rename node</label>
+      <input id="node-ovr-label" type="text" placeholder="custom label" style="min-width:260px;" />
+    </div>
+    <div class="settings-row">
+      <label for="node-ovr-role">Change type/category</label>
+      <select id="node-ovr-role" style="min-width:220px;">
+        <option value="">AUTO (detected)</option>
+        <option value="source">HOST / LAN</option>
+        <option value="ingress">INGRESS IF</option>
+        <option value="egress">EGRESS IF</option>
+        <option value="gateway">GATEWAY</option>
+        <option value="service">SERVICE / INTERNET</option>
+        <option value="wan">WAN TRANSIT</option>
+      </select>
+    </div>
+    <div class="settings-row">
+      <label for="node-ovr-zone">Zone/category</label>
+      <input id="node-ovr-zone" type="text" placeholder="LAN | WAN | Interface | Internet..." style="min-width:220px;" />
+    </div>
+    <div class="settings-row">
+      <label for="node-ovr-notes">Add notes</label>
+      <textarea id="node-ovr-notes" rows="4" style="width:100%;background:rgba(0,0,0,.25);color:var(--neon);border:1px solid #004400;padding:8px;font-family:inherit;"></textarea>
+    </div>
+    <div class="settings-row">
+      <label for="node-ovr-hidden">Hidden</label>
+      <input id="node-ovr-hidden" type="checkbox" />
+      <span class="small muted">Hide node from diagram (raw identity preserved)</span>
+    </div>
+    <div class="settings-row" style="justify-content:flex-end;">
+      <button class="btn-control" style="padding:4px 8px;" onclick="clearNodeRoleOverride()">Reset correction</button>
+      <button class="btn-control" style="padding:4px 8px;" onclick="saveNodeRoleOverride()">Save correction</button>
+    </div>
+  </div>
+</div>
+
+<div id="corrections-modal" class="panel-hidden" onclick="onCorrectionsBackdrop(event)" style="position:fixed;inset:0;z-index:124;background:rgba(0,0,0,.65);display:flex;align-items:center;justify-content:center;padding:12px;">
+  <div class="settings-card" style="width:min(980px, 98vw);max-height:92vh;overflow:auto;">
+    <div class="settings-title">
+      <span>NODE CORRECTIONS MANAGER</span>
+      <button class="btn-control" style="padding:4px 8px;" onclick="closeCorrectionsManager()">Close</button>
+    </div>
+    <div class="settings-row">
+      <label for="corr-mgr-search">Search</label>
+      <input id="corr-mgr-search" type="text" placeholder="key/label/notes" style="min-width:220px;" oninput="renderCorrectionsManager()" />
+      <label for="corr-mgr-filter" style="min-width:auto;">Type</label>
+      <select id="corr-mgr-filter" style="min-width:180px;" onchange="renderCorrectionsManager()">
+        <option value="">ALL</option>
+        <option value="interface">interface</option>
+        <option value="ip">ip</option>
+        <option value="subnet">subnet</option>
+        <option value="destination">destination</option>
+        <option value="node">node</option>
+      </select>
+      <button class="btn-control" style="padding:4px 8px;" onclick="refreshNodeCorrections()">Refresh</button>
+      <button class="btn-control" style="padding:4px 8px;" onclick="exportCorrectionsJson()">Export</button>
+    </div>
+    <div class="settings-row" style="align-items:flex-start;">
+      <label for="corr-import-json">Import JSON</label>
+      <textarea id="corr-import-json" rows="4" style="width:100%;background:rgba(0,0,0,.25);color:var(--neon);border:1px solid #004400;padding:8px;font-family:inherit;" placeholder='{"mode":"merge","changed_by":"admin","items":[...]}'></textarea>
+    </div>
+    <div class="settings-row" style="justify-content:flex-end;">
+      <button class="btn-control" style="padding:4px 8px;" onclick="importCorrectionsJson('merge')">Import Merge</button>
+      <button class="btn-control" style="padding:4px 8px;" onclick="importCorrectionsJson('replace')">Import Replace</button>
+    </div>
+    <div style="overflow:auto;border:1px solid rgba(0,255,65,.2);background:rgba(0,0,0,.22);max-height:46vh;">
+      <table style="width:100%;border-collapse:collapse;font-size:.78em;">
+        <thead>
+          <tr>
+            <th style="text-align:left;padding:6px;">key</th>
+            <th style="text-align:left;padding:6px;">entity_type</th>
+            <th style="text-align:left;padding:6px;">label</th>
+            <th style="text-align:left;padding:6px;">role/zone</th>
+            <th style="text-align:left;padding:6px;">hidden</th>
+            <th style="text-align:left;padding:6px;">updated_at</th>
+            <th style="text-align:left;padding:6px;">actions</th>
+          </tr>
+        </thead>
+        <tbody id="corr-mgr-body"></tbody>
+      </table>
+    </div>
+    <div id="corr-mgr-status" class="small muted" style="margin-top:8px;">-</div>
+  </div>
+</div>
+
+<div id="alert-setup-modal" class="panel-hidden" onclick="onAlertSetupBackdrop(event)" style="position:fixed;inset:0;z-index:122;background:rgba(0,0,0,.65);display:flex;align-items:center;justify-content:center;padding:12px;">
+  <div class="settings-card" style="width:min(760px, 96vw);max-height:90vh;overflow:auto;">
+    <div class="settings-title">
+      <span>ALERT SETUP</span>
+      <button class="btn-control" style="padding:4px 8px;" onclick="closeAlertSetupModal()">Close</button>
+    </div>
+
+    <div class="small muted" style="margin-bottom:8px;">Quick Alerts</div>
+    <div class="settings-row">
+      <label>Scan</label>
+      <input id="qs-enabled" type="checkbox" />
+      <span class="small muted">enabled</span>
+      <input id="qs-window" type="number" min="10" style="width:90px;" placeholder="window s" />
+      <input id="qs-ports" type="number" min="1" style="width:90px;" placeholder="min ports" />
+      <input id="qs-dsts" type="number" min="1" style="width:90px;" placeholder="min dsts" />
+    </div>
+
+    <div class="settings-row">
+      <label>Exfil</label>
+      <input id="qe-enabled" type="checkbox" />
+      <span class="small muted">enabled</span>
+      <input id="qe-window" type="number" min="10" style="width:90px;" placeholder="window s" />
+      <input id="qe-bytes" type="number" min="1" style="width:120px;" placeholder="min bytes" />
+    </div>
+
+    <div class="settings-row">
+      <label>Cyber Threat</label>
+      <input id="qc-enabled" type="checkbox" />
+      <span class="small muted">enabled</span>
+      <input id="qc-window" type="number" min="10" style="width:90px;" placeholder="window s" />
+      <input id="qc-dsts" type="number" min="1" style="width:90px;" placeholder="min dsts" />
+      <input id="qc-bytes" type="number" min="1" style="width:120px;" placeholder="min bytes" />
+      <label class="small muted" style="min-width:auto;">scan+exfil</label>
+      <input id="qc-require" type="checkbox" />
+    </div>
+
+    <div class="small muted" style="margin:10px 0 6px;">Advanced Alerts (JSON)</div>
+    <div style="border:1px dashed rgba(0,255,65,.25);padding:8px;margin-bottom:8px;">
+      <div class="small muted" style="margin-bottom:6px;">Snippet Rules</div>
+      <div class="row">
+        <select id="rule-snippet-select" style="min-width:220px;">
+          <option value="c2_beacon">C2 Beacon Suspicion</option>
+          <option value="dns_abuse">DNS Abuse Spike</option>
+          <option value="lateral_movement">Lateral Movement Burst</option>
+        </select>
+        <button class="btn-control" style="padding:4px 8px;" onclick="applyRuleSnippet('append')">Append Snippet</button>
+        <button class="btn-control" style="padding:4px 8px;" onclick="applyRuleSnippet('replace')">Replace All</button>
+      </div>
+    </div>
+    <textarea id="advanced-rules-json" rows="14" style="width:100%;background:rgba(0,0,0,.25);color:var(--neon);border:1px solid #004400;padding:8px;font-family:inherit;"></textarea>
+
+    <div class="small muted" style="margin:10px 0 6px;">SOC Webhook</div>
+    <div class="settings-row">
+      <label>Webhook</label>
+      <input id="wh-enabled" type="checkbox" />
+      <span class="small muted">enabled</span>
+      <input id="wh-url" type="text" placeholder="https://your-siem/webhook" style="min-width:260px;" />
+    </div>
+    <div class="settings-row">
+      <label>Auth</label>
+      <input id="wh-header" type="text" placeholder="X-Webhook-Token" style="width:180px;" />
+      <input id="wh-token" type="password" placeholder="token (optional)" style="width:220px;" />
+      <input id="wh-timeout" type="number" min="1" max="15" style="width:90px;" placeholder="timeout" />
+      <button class="btn-control" style="padding:4px 8px;" onclick="testWebhook()">Test</button>
+    </div>
+
+    <div class="small muted" style="margin:10px 0 6px;">Rule Health + Backtest</div>
+    <div class="settings-row">
+      <label>Rule Health</label>
+      <button class="btn-control" style="padding:4px 8px;" onclick="refreshRuleHealth()">Refresh</button>
+      <div id="rule-health" class="small muted" style="flex:1;min-width:260px;">-</div>
+    </div>
+    <div class="settings-row">
+      <label>Backtest (sec)</label>
+      <input id="bt-window" type="number" min="300" max="604800" style="width:120px;" value="3600" />
+      <input id="bt-limit" type="number" min="1000" max="500000" style="width:120px;" value="100000" />
+      <button class="btn-control" style="padding:4px 8px;" onclick="runBacktest()">Run Backtest</button>
+    </div>
+    <div id="backtest-result" class="small muted" style="max-height:180px;overflow:auto;border:1px solid rgba(0,255,65,.2);padding:6px;background:rgba(0,0,0,.25);">-</div>
+
+    <div class="settings-row" style="justify-content:flex-end;margin-top:8px;">
+      <button class="btn-control" style="padding:4px 8px;" onclick="refreshAlertSetup()">Reload</button>
+      <button class="btn-control" style="padding:4px 8px;" onclick="saveAlertSetup()">Save Setup</button>
+    </div>
+  </div>
+</div>
+
+<script src="{{ url_for('static', filename='js/app-init.js') }}"></script>
+</body>
+</html>

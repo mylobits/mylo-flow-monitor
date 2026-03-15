@@ -1,0 +1,10 @@
+{
+  "enabled": true,
+  "provider_shodan": true,
+  "provider_abuseipdb": false,
+  "provider_otx": false,
+  "cache_ttl_sec": 3600,
+  "http_timeout_sec": 3,
+  "abuseipdb_api_key": "",
+  "otx_api_key": ""
+}

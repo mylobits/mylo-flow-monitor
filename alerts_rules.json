@@ -1,0 +1,7 @@
+{
+  "window_sec": 60,
+  "scan_min_unique_ports": 20,
+  "scan_min_unique_dsts": 15,
+  "exfil_min_bytes": 50000000,
+  "cooldown_sec": 120
+}
